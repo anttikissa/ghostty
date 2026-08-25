@@ -42,6 +42,9 @@ pub const Message = union(enum) {
         old_key: font.SharedGridSet.Key,
     },
 
+    /// The surface content scale changed.
+    content_scale: f32,
+
     /// Changes the size. The screen size might change, padding, grid, etc.
     resize: renderer.Size,
 

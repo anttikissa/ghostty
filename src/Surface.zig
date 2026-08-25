@@ -3779,6 +3779,13 @@ pub fn contentScaleCallback(self: *Surface, content_scale: apprt.ContentScale) !
         break :size size;
     };
 
+    // The renderer resolves density-sensitive options from the exact content
+    // scale, so notify it even when integer DPI rounding produces no change.
+    _ = self.renderer_thread.mailbox.push(global.io(), .{
+        .content_scale = @floatCast(@max(content_scale.x, content_scale.y)),
+    }, .{ .forever = {} });
+    try self.queueRender();
+
     // If our DPI didn't actually change, save a lot of work by doing nothing.
     if (size.xdpi == self.font_size.xdpi and size.ydpi == self.font_size.ydpi) {
         return;

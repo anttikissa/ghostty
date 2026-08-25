@@ -400,6 +400,7 @@ fn drainMailbox(self: *Thread) !void {
             },
 
             .presentation_health => |v| self.renderer.setPresentationHealth(v),
+            .content_scale => |scale| self.renderer.setContentScale(scale),
 
             .resize => |v| self.renderer.setScreenSize(v),
 

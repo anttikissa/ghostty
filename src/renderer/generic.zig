@@ -118,6 +118,9 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         /// The configuration we need derived from the main config.
         config: DerivedConfig,
 
+        /// Current content scale used to resolve density-sensitive config.
+        content_scale: f32,
+
         /// The mailbox for communicating with the window.
         surface_mailbox: apprt.surface.Mailbox,
 
@@ -588,7 +591,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         pub const DerivedConfig = struct {
             arena: ArenaAllocator,
 
-            font_thicken: bool,
+            font_thicken: configpkg.Config.FontThicken,
             font_thicken_strength: u8,
             font_features: std.ArrayList([:0]const u8),
             font_styles: font.CodepointResolver.StyleStatus,
@@ -740,10 +743,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 };
             };
 
+            const surface_scale = try options.rt_surface.getContentScale();
+
             var result: Self = .{
                 .alloc = alloc,
                 .config = options.config,
                 .surface_mailbox = options.surface_mailbox,
+                .content_scale = @floatCast(@max(surface_scale.x, surface_scale.y)),
                 .grid_metrics = font_critical.metrics,
                 .size = options.size,
                 .focused = true,
@@ -1355,6 +1361,19 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             // an outdated atlas from the old grid and this can cause garbage
             // to be rendered.
             self.markDirty();
+        }
+
+        /// Set the content scale used for density-sensitive rendering options.
+        /// Must be called on the render thread.
+        pub fn setContentScale(self: *Self, scale: f32) void {
+            self.draw_mutex.lockUncancelable(global.io());
+            defer self.draw_mutex.unlock(global.io());
+
+            const was_enabled = self.config.font_thicken.enabled(self.content_scale);
+            self.content_scale = scale;
+            if (was_enabled != self.config.font_thicken.enabled(scale)) {
+                self.markDirty();
+            }
         }
 
         /// Update uniforms that are based on the font grid.
@@ -3495,7 +3514,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 shaper_cell.glyph_index,
                 .{
                     .grid_metrics = self.grid_metrics,
-                    .thicken = self.config.font_thicken,
+                    .thicken = self.config.font_thicken.enabled(self.content_scale),
                     .thicken_strength = self.config.font_thicken_strength,
                     .cell_width = cell.gridWidth(),
                     // If there's no Nerd Font constraint for this codepoint
@@ -3639,7 +3658,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 .text,
                 .{
                     .grid_metrics = self.grid_metrics,
-                    .thicken = self.config.font_thicken,
+                    .thicken = self.config.font_thicken.enabled(self.content_scale),
                     .thicken_strength = self.config.font_thicken_strength,
                 },
             ) catch |err| {

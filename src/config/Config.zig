@@ -341,8 +341,20 @@ language: ?[:0]const u8 = null,
 @"clipboard-codepoint-map": RepeatableClipboardCodepointMap = .{},
 
 /// Draw fonts with a thicker stroke, if supported.
+///
+/// Valid values:
+///
+///   * `false` - Never thicken font strokes.
+///
+///   * `true` - Always thicken font strokes.
+///
+///   * `low-dpi` - Thicken font strokes only on low DPI displays, i.e. when
+///     the display scale factor is 1x. On macOS, Retina displays and scaled
+///     "HiDPI" modes are 2x and are not thickened. This is useful when the
+///     same configuration is used on both low and high DPI displays.
+///
 /// This is currently only supported on macOS.
-@"font-thicken": bool = false,
+@"font-thicken": FontThicken = .false,
 
 /// Strength of thickening when `font-thicken` is enabled.
 ///
@@ -9961,6 +9973,86 @@ pub const AutoUpdate = enum {
     download,
 };
 
+/// See font-thicken.
+pub const FontThicken = union(enum) {
+    false,
+    true,
+    @"low-dpi",
+
+    pub fn parseCLI(self: *FontThicken, input: ?[]const u8) !void {
+        const value = input orelse {
+            self.* = .true;
+            return;
+        };
+
+        if (cli.args.parseBool(value)) |enabled_| {
+            self.* = if (enabled_) .true else .false;
+            return;
+        } else |_| {}
+
+        self.* = if (std.mem.eql(u8, value, "low-dpi"))
+            .@"low-dpi"
+        else
+            return error.InvalidValue;
+    }
+
+    pub fn enabled(self: FontThicken, content_scale: f32) bool {
+        return switch (self) {
+            .false => false,
+            .true => true,
+            .@"low-dpi" => content_scale <= 1,
+        };
+    }
+
+    /// Preserve the pre-existing C configuration getter as a boolean. The
+    /// adaptive policy reports true because thickening may be enabled.
+    pub fn cval(self: FontThicken) bool {
+        return switch (self) {
+            .false => false,
+            .true, .@"low-dpi" => true,
+        };
+    }
+
+    pub fn formatEntry(self: FontThicken, formatter: anytype) !void {
+        switch (self) {
+            .false => try formatter.formatEntry(bool, false),
+            .true => try formatter.formatEntry(bool, true),
+            .@"low-dpi" => try formatter.formatEntry([]const u8, "low-dpi"),
+        }
+    }
+
+    test "parse FontThicken" {
+        const testing = std.testing;
+        var value: FontThicken = undefined;
+
+        try value.parseCLI(null);
+        try testing.expectEqual(.true, value);
+
+        inline for (.{ "true", "1", "t", "T" }) |value_| try value.parseCLI(value_);
+        try testing.expectEqual(.true, value);
+
+        inline for (.{ "false", "0", "f", "F" }) |value_| try value.parseCLI(value_);
+        try testing.expectEqual(.false, value);
+
+        try value.parseCLI("low-dpi");
+        try testing.expectEqual(.@"low-dpi", value);
+        try testing.expectError(error.InvalidValue, value.parseCLI("retina"));
+        try testing.expectError(error.InvalidValue, value.parseCLI(""));
+    }
+
+    test "FontThicken enabled" {
+        const testing = std.testing;
+        const disabled: FontThicken = .false;
+        const enabled_: FontThicken = .true;
+        const low_dpi: FontThicken = .@"low-dpi";
+        try testing.expect(!disabled.enabled(1));
+        try testing.expect(enabled_.enabled(2));
+        try testing.expect(low_dpi.enabled(0.999));
+        try testing.expect(low_dpi.enabled(1));
+        try testing.expect(!low_dpi.enabled(1.001));
+    }
+};
+
 /// See background-blur
 pub const BackgroundBlur = union(enum) {
     false,
@@ -10879,7 +10971,7 @@ test "changed" {
     defer source.deinit();
     var dest = try source.clone(alloc);
     defer dest.deinit();
-    dest.@"font-thicken" = true;
+    dest.@"font-thicken" = .true;
 
     try testing.expect(source.changed(&dest, .@"font-thicken"));
     try testing.expect(!source.changed(&dest, .@"font-size"));
